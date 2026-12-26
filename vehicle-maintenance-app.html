@@ -536,6 +536,27 @@
             .alert-title { font-size: 0.95em; }
             .alert-message { font-size: 0.85em; }
         }
+        /* 画面下に数秒だけ出るお知らせ */
+        .toast {
+            position: fixed;
+            left: 50%;
+            bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+            transform: translateX(-50%);
+            width: max-content;
+            max-width: calc(100vw - 32px);
+            padding: 14px 18px;
+            border-radius: 10px;
+            background: #14532d;
+            color: #ffffff;
+            font-weight: 600;
+            line-height: 1.5;
+            text-align: center;
+            white-space: pre-line;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+            z-index: 1100;
+            cursor: pointer;
+        }
+        .toast[hidden] { display: none; }
     </style>
 </head>
 <body>
@@ -1316,6 +1337,89 @@
             window.scrollTo({ top: 0 });
         }
 
+        // ===== 現在の走行距離の自動更新 =====
+        // ・記録の走行距離が「現在の走行距離」より大きいときだけ更新する（過去の記録を足しても戻らない）
+        // ・vehicle.mileageAuto = { recordId: 元になった記録, base: 自動更新が始まる前の距離 }
+        //   車両情報で手入力したら消す（手入力の数字を優先する）
+        const MILEAGE_JUMP_LIMIT = 20000;   // これ以上増えるときは保存前に確認する
+
+        const kmText = n => Number(n || 0).toLocaleString();
+
+        let toastTimer = null;
+        function showToast(message) {
+            const el = document.getElementById('toast');
+            el.textContent = message;
+            el.hidden = false;
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(hideToast, 7000);
+        }
+        function hideToast() {
+            document.getElementById('toast').hidden = true;
+        }
+
+        // 記録の走行距離のほうが大きければ、車両の走行距離を上げる。上げたら { from, to } を返す
+        function raiseMileage(vehicle, record) {
+            const from = Number(vehicle.mileage) || 0;
+            if (!(record.mileage > from)) return null;
+            const base = vehicle.mileageAuto ? vehicle.mileageAuto.base : from;
+            vehicle.mileage = record.mileage;
+            vehicle.mileageAuto = { recordId: record.id, base };
+            return { from, to: record.mileage };
+        }
+
+        // 元になった記録を修正・削除したあとの、正しいと思われる走行距離を求める
+        // records は修正・削除をした後の一覧。元になった記録でなければ null
+        function planMileageFix(vehicle, records, changedId) {
+            const auto = vehicle && vehicle.mileageAuto;
+            if (!auto || auto.recordId !== changedId) return null;
+            const from = Number(vehicle.mileage) || 0;
+            const changed = records.find(r => r.id === changedId);
+            if (changed && changed.mileage >= from) return null;
+            let to = auto.base, recordId = null;
+            for (const r of records) {
+                // 今より大きい記録は、メーター交換前などのものなので使わない
+                if (r.vehicleId === vehicle.id && r.mileage <= from && r.mileage > to) {
+                    to = r.mileage;
+                    recordId = r.id;
+                }
+            }
+            return { from, to, recordId };
+        }
+
+        // 走行距離も直すか、保存の前に聞く。聞く必要がなければ null
+        function askMileageFix(vehicle, records, changedId, action) {
+            const plan = planMileageFix(vehicle, records, changedId);
+            if (!plan || plan.to === plan.from) return null;
+            const ok = confirm(
+                `この記録は「現在の走行距離」の元になっています。\n` +
+                `現在の走行距離も ${kmText(plan.from)} → ${kmText(plan.to)}km に直しますか？\n\n` +
+                `OK：走行距離も直す\nキャンセル：走行距離はそのまま（記録の${action}は行います）`);
+            return { ...plan, ok };
+        }
+
+        // 聞いた結果を最新データに反映する。直したら { from, to }、ほかの端末の変更と重なったら 'conflict'
+        function applyMileageFix(vehicle, records, changedId, answer) {
+            const plan = planMileageFix(vehicle, records, changedId);
+            if (!plan) return answer && answer.ok ? 'conflict' : null;
+            if (plan.to !== plan.from) {
+                if (!answer) return 'conflict';
+                if (!answer.ok) { delete vehicle.mileageAuto; return null; }
+                if (answer.from !== plan.from || answer.to !== plan.to) return 'conflict';
+                vehicle.mileage = plan.to;
+            }
+            if (plan.recordId) vehicle.mileageAuto = { recordId: plan.recordId, base: vehicle.mileageAuto.base };
+            else delete vehicle.mileageAuto;
+            return plan.to !== plan.from ? { from: plan.from, to: plan.to } : null;
+        }
+
+        function showMileageResult(result) {
+            if (result === 'conflict') {
+                alert('別の端末での変更と重なったため、現在の走行距離は直していません。車両情報で確認してください。');
+            } else if (result) {
+                showToast(`現在の走行距離を\n${kmText(result.from)} → ${kmText(result.to)}kmに更新しました`);
+            }
+        }
+
         // 整備記録の追加・修正
         let editingRecordId = null;
 
@@ -1327,28 +1431,53 @@
             const mileage = parseInt(document.getElementById('recordMileage').value) || 0;
             const notes = document.getElementById('recordNotes').value;
 
+            const editingId = editingRecordId;
+            const editingRecord = editingId ? appData.records.find(r => r.id === editingId) : null;
+            const vehicleId = editingRecord ? editingRecord.vehicleId : appData.currentVehicleId;
+
+            // 走行距離の確認（保存の前に聞く）
+            const shownVehicle = appData.vehicles.find(v => v.id === vehicleId);
+            let fixAnswer = null;
+            if (shownVehicle) {
+                const now = Number(shownVehicle.mileage) || 0;
+                if (mileage - now >= MILEAGE_JUMP_LIMIT && !confirm(
+                    `走行距離が今より ${kmText(mileage - now)}km 増えます。\n` +
+                    `${kmText(now)} → ${kmText(mileage)}km\n\nこの数字で合っていますか？\n\n` +
+                    `OK：このまま保存する\nキャンセル：保存せずに入力画面へ戻る`)) {
+                    document.getElementById('recordMileage').focus();
+                    return;
+                }
+                if (editingRecord) {
+                    const after = appData.records.map(r => r.id === editingId ? { ...r, mileage } : r);
+                    fixAnswer = askMileageFix(shownVehicle, after, editingId, '修正');
+                }
+            }
+
             const submitBtn = document.getElementById('recordSubmitBtn');
             submitBtn.disabled = true;
             submitBtn.textContent = '保存中...';
 
-            const editingId = editingRecordId;
-            const vehicleId = appData.currentVehicleId;
             let missing = false;
+            let mileageResult = null;
             try {
                 const recordId = editingId || Date.now();
                 const photoIds = await savePhotos(recordId);
 
                 await updateData(d => {
                     missing = false;
+                    mileageResult = null;
+                    const vehicle = d.vehicles.find(v => v.id === vehicleId);
                     if (editingId) {
                         // 修正モード：最新データの中の同じ記録を書き換える
                         const record = d.records.find(r => r.id === editingId);
                         if (!record) { missing = true; return false; }
                         Object.assign(record, { date, cost, category, mileage, notes, photoIds });
+                        if (vehicle) mileageResult = applyMileageFix(vehicle, d.records, editingId, fixAnswer);
                     } else {
                         // 新規追加
                         d.records.push({ id: recordId, vehicleId, date, category, cost, mileage, notes, photoIds });
                     }
+                    if (vehicle) mileageResult = raiseMileage(vehicle, { id: recordId, mileage }) || mileageResult;
                 });
             } catch (err) {
                 console.error(err);
@@ -1363,6 +1492,8 @@
             renderRecords();
             updateDashboard();
             renderCosts();
+            if (mileageResult) loadVehicleInfo();
+            showMileageResult(mileageResult);
         }
 
         // 記録をフォームに呼び出して修正モードにする
@@ -1399,6 +1530,11 @@
         async function deleteRecord(id) {
             if (confirm('この記録を削除してもよろしいですか？')) {
                 const target = appData.records.find(r => r.id === id);
+                const vehicleId = target ? target.vehicleId : null;
+                const fixAnswer = askMileageFix(
+                    appData.vehicles.find(v => v.id === vehicleId),
+                    appData.records.filter(r => r.id !== id), id, '削除');
+                let mileageResult = null;
                 if (target && target.photoIds) {
                     for (const pid of target.photoIds) {
                         try { await photosCol().doc(pid).delete(); } catch (e) { console.error(e); }
@@ -1406,7 +1542,11 @@
                     }
                 }
                 try {
-                    await updateData(d => { d.records = d.records.filter(r => r.id !== id); });
+                    await updateData(d => {
+                        d.records = d.records.filter(r => r.id !== id);
+                        const vehicle = d.vehicles.find(v => v.id === vehicleId);
+                        mileageResult = vehicle ? applyMileageFix(vehicle, d.records, id, fixAnswer) : null;
+                    });
                 } catch (e) {
                     console.error(e);
                     alert('削除に失敗しました。通信状況を確認してもう一度お試しください。');
@@ -1416,6 +1556,8 @@
                 renderRecords();
                 updateDashboard();
                 renderCosts();
+                if (mileageResult) loadVehicleInfo();
+                showMileageResult(mileageResult);
             }
         }
 
@@ -1475,7 +1617,10 @@
                     for (const key of Object.keys(changes)) {
                         // 年式・走行距離は空欄なら数字に直す（年式の空欄は今年）
                         if (key === 'year') vehicle.year = parseInt(changes.year) || new Date().getFullYear();
-                        else if (key === 'mileage') vehicle.mileage = parseInt(changes.mileage) || 0;
+                        else if (key === 'mileage') {
+                            vehicle.mileage = parseInt(changes.mileage) || 0;
+                            delete vehicle.mileageAuto;   // 手入力の数字を優先する
+                        }
                         else vehicle[key] = changes[key];
                     }
                     if (taxChanged) {
@@ -1778,5 +1923,6 @@
             document.getElementById('newVehicleForm').reset();
         }
     </script>
+    <div id="toast" class="toast" role="status" onclick="hideToast()" hidden></div>
 </body>
 </html>
