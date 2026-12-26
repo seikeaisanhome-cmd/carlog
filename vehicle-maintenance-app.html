@@ -557,6 +557,51 @@
             cursor: pointer;
         }
         .toast[hidden] { display: none; }
+
+        /* 記録の品番・量・交換店 */
+        .record-details { color: var(--text); font-size: 0.9em; line-height: 1.6; margin-bottom: 8px; word-break: break-word; }
+        .record-details span { color: var(--text-muted); margin-right: 6px; }
+
+        /* 交換したもの（チェック欄） */
+        .replaced-checks { display: flex; flex-wrap: wrap; gap: 8px; }
+        .replaced-checks label {
+            display: flex; align-items: center; gap: 8px; margin: 0;
+            padding: 8px 12px; min-height: 44px;
+            border: 2px solid var(--border); border-radius: 8px; cursor: pointer;
+        }
+        .replaced-checks input { width: 20px; height: 20px; min-height: 0; padding: 0; flex-shrink: 0; }
+
+        /* 次回交換の目安 */
+        .interval-row {
+            display: flex; justify-content: space-between; align-items: center; gap: 12px;
+            padding: 12px 0; border-bottom: 1px solid var(--border);
+        }
+        .interval-row:last-child { border-bottom: none; }
+        .interval-main { min-width: 0; flex: 1; word-break: break-word; }
+        .interval-name { font-weight: 600; }
+        .interval-sub { font-size: 0.85em; color: var(--text-muted); line-height: 1.6; }
+        .interval-btns { display: flex; gap: 8px; flex-shrink: 0; }
+        .due-over { color: #b91c1c; font-weight: 700; }
+        .due-near { color: #92400e; font-weight: 700; }
+
+        /* 全車両の一覧 */
+        .overview-table { width: 100%; border-collapse: collapse; font-size: 0.95em; }
+        .overview-table th { text-align: left; font-size: 0.85em; color: var(--text-muted); padding: 8px; border-bottom: 2px solid var(--border); }
+        .overview-table td { padding: 12px 8px; border-bottom: 1px solid var(--border); vertical-align: top; line-height: 1.5; }
+        .overview-table tbody tr { cursor: pointer; }
+        .overview-table tbody tr:hover { background: var(--light); }
+        .overview-table .num { text-align: right; white-space: nowrap; }
+        .overview-table small { display: block; color: var(--text-muted); }
+        .overview-table small.due-over { color: #b91c1c; }
+        .overview-table small.due-near { color: #92400e; }
+        .overview-name { background: none; border: none; padding: 0; font: inherit; font-weight: 600; color: var(--primary); text-align: left; cursor: pointer; word-break: break-word; }
+        @media (max-width: 768px) {
+            .tab-btn { min-width: 0; }
+            .tab-btn .tab-label { font-size: 0.6em; white-space: nowrap; }
+            .overview-table { font-size: 0.8em; }
+            .overview-table th { padding: 6px 4px; }
+            .overview-table td { padding: 10px 4px; }
+        }
     </style>
 </head>
 <body>
@@ -610,12 +655,17 @@
                         <button class="tab-btn" onclick="switchTab('records', event)"><span class="tab-icon">📝</span><span class="tab-label">整備記録</span></button>
                         <button class="tab-btn" onclick="switchTab('costs', event)"><span class="tab-icon">💰</span><span class="tab-label">費用分析</span></button>
                         <button class="tab-btn" onclick="switchTab('vehicle-info', event)"><span class="tab-icon">ℹ️</span><span class="tab-label">車両情報</span></button>
+                        <button class="tab-btn" onclick="switchTab('overview', event)"><span class="tab-icon">📋</span><span class="tab-label">全車両</span></button>
                     </div>
 
                     <!-- Dashboard Tab -->
                     <div id="dashboard" class="tab-content active">
                         <div id="inspectionAlert"></div>
                         <div class="stats-grid" id="statsGrid"></div>
+                        <div class="card" id="nextMaintenanceCard" style="margin-bottom: 20px;">
+                            <div class="card-title">🔁 次回交換の目安</div>
+                            <div id="nextMaintenance"></div>
+                        </div>
                         <div class="card">
                             <div class="card-title">🔧 最近の整備記録</div>
                             <div id="recentRecords"></div>
@@ -639,7 +689,7 @@
                                 </div>
                                 <div class="form-group">
                                     <label>カテゴリ</label>
-                                    <select id="recordCategory" required>
+                                    <select id="recordCategory" onchange="renderReplacedChecks()" required>
                                         <option value="">選択してください</option>
                                         <option value="オイル交換">オイル交換</option>
                                         <option value="タイヤ交換">タイヤ交換</option>
@@ -657,6 +707,25 @@
                                 <div class="form-group">
                                     <label>走行距離（km）</label>
                                     <input type="number" id="recordMileage" placeholder="0" min="0">
+                                </div>
+                                <div class="form-group" id="replacedGroup">
+                                    <label>今回交換したもの（次回交換の計算に使います）</label>
+                                    <div class="replaced-checks" id="replacedChecks"></div>
+                                </div>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label>品番（任意）</label>
+                                        <input type="text" id="recordPartNumber" autocomplete="off">
+                                    </div>
+                                    <div class="form-group">
+                                        <label>量（任意）</label>
+                                        <input type="text" id="recordQuantity" placeholder="例：2.8L" autocomplete="off">
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label>交換店（任意）</label>
+                                    <input type="text" id="recordShop" list="shopList" autocomplete="off">
+                                    <datalist id="shopList"></datalist>
                                 </div>
                                 <div class="form-group">
                                     <label>内容・メモ</label>
@@ -783,6 +852,45 @@
                             </form>
                         </div>
 
+                        <div class="card mt-20" id="intervalCard">
+                            <div class="card-title">🔁 交換の目安</div>
+                            <p class="help-text">「5,000か6か月の早いほう」のように決めておくと、近づいたときにお知らせします。距離か期間のどちらか片方だけでもかまいません。</p>
+                            <div id="intervalList"></div>
+                            <form id="intervalForm" class="mt-20" onsubmit="saveInterval(event)">
+                                <div class="form-group">
+                                    <label id="intervalFormTitle">交換するものを追加</label>
+                                    <select id="intervalName" onchange="toggleIntervalCustom()" required></select>
+                                </div>
+                                <div class="form-group" id="intervalCustomGroup" style="display:none">
+                                    <label>交換するものの名前</label>
+                                    <input type="text" id="intervalCustom" maxlength="20" placeholder="例：ブレーキパッド">
+                                </div>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label>距離の目安（走行距離と同じ単位）</label>
+                                        <input type="number" id="intervalDistance" placeholder="例：5000" min="1" inputmode="numeric">
+                                    </div>
+                                    <div class="form-group">
+                                        <label>期間の目安（か月）</label>
+                                        <input type="number" id="intervalMonths" placeholder="例：6" min="1" max="240" inputmode="numeric">
+                                    </div>
+                                </div>
+                                <p class="help-text">整備記録にない場合だけ、最後に交換した時のことを入力してください（わかる分だけで大丈夫です）。</p>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label>最後に交換した日（任意）</label>
+                                        <input type="date" id="intervalBaseDate">
+                                    </div>
+                                    <div class="form-group">
+                                        <label>その時の走行距離（任意）</label>
+                                        <input type="number" id="intervalBaseMileage" min="0" inputmode="numeric">
+                                    </div>
+                                </div>
+                                <button type="submit" class="btn btn-primary btn-block" id="intervalSubmitBtn">目安を保存</button>
+                                <button type="button" class="btn btn-block btn-cancel-edit" id="intervalCancelBtn" onclick="resetIntervalForm()">修正をやめる</button>
+                            </form>
+                        </div>
+
                         <div class="card mt-20">
                             <div class="card-title">💾 データの保存・バックアップ</div>
                             <p class="help-text">万が一データが消えたときのために、ときどきバックアップを保存しておくと安心です。</p>
@@ -791,6 +899,15 @@
                             <button type="button" class="btn btn-secondary btn-block mt-10" onclick="downloadCsv()">📊 Excelで開ける形で保存（CSV）</button>
                             <label class="btn btn-block btn-restore mt-10" for="restoreInput">♻️ バックアップから元に戻す</label>
                             <input type="file" id="restoreInput" accept=".json,application/json" style="display:none" onchange="restoreBackup(event)">
+                        </div>
+                    </div>
+
+                    <!-- Overview Tab -->
+                    <div id="overview" class="tab-content">
+                        <div class="card">
+                            <div class="card-title">📋 全車両の一覧</div>
+                            <div id="overviewBody"></div>
+                            <p class="help-text mt-10">車両を押すと、その車両のダッシュボードを開きます。距離は、車両ごとに入力した数字のまま表示しています（単位の換算はしていません）。</p>
                         </div>
                     </div>
                 </div>
@@ -909,7 +1026,7 @@
                 document.getElementById('userInfo').textContent = user.displayName || user.email;
                 await startSync();
                 renderAll();
-                const today = new Date().toISOString().split('T')[0];
+                const today = localDateStr(new Date());
                 document.getElementById('recordDate').value = today;
             } else {
                 document.getElementById('loginScreen').style.display = 'flex';
@@ -1025,7 +1142,7 @@
             list.innerHTML = appData.vehicles.map(v => `
                 <div class="vehicle-item ${v.id === appData.currentVehicleId ? 'active' : ''}" onclick="selectVehicle(${v.id})">
                     <div class="vehicle-info">
-                        <div class="vehicle-name">${escapeHtml(v.name)}</div>
+                        <div class="vehicle-name">${maintenanceList(v).some(m => m.level === 'over' || m.level === 'near') ? '<span title="交換時期のお知らせがあります">⚠️</span> ' : ''}${escapeHtml(v.name)}</div>
                         <div class="vehicle-type">${escapeHtml(v.type)}</div>
                     </div>
                 </div>
@@ -1041,10 +1158,12 @@
             appData.currentVehicleId = id;
             storeSelectedVehicleId(id);
             if (editingRecordId) cancelEdit();
+            resetIntervalForm();
             renderAll();
         }
 
         function updateDashboard() {
+            renderMaintenance();
             const vehicle = appData.vehicles.find(v => v.id === appData.currentVehicleId);
             if (!vehicle) {
                 document.getElementById('inspectionAlert').innerHTML = '';
@@ -1084,6 +1203,7 @@
                             <div class="record-cost">¥${r.cost.toLocaleString()}</div>
                         </div>
                         <div class="record-content">${escapeHtml(r.notes)}</div>
+                        ${recordDetailsHtml(r)}
                         <small style="color: var(--text-muted);">走行距離: ${r.mileage} km</small>
                     </div>
                 `).join('');
@@ -1144,7 +1264,333 @@
                 html += deadlineAlert('保険の満期', vehicle.insuranceDate, '更新手続き');
             }
             html += taxAlert(vehicle);
+            html += maintenanceAlerts(vehicle);
             return html;
+        }
+
+        // ===== 次回交換のお知らせ =====
+        // vehicle.intervals = [{ name, distance, months, baseDate, baseMileage }]（name は車両ごとに重複なし）
+        // record.replaced = ['オイルフィルター', ...]（記録の「今回交換したもの」）
+        // 距離は車両ごとの単位（kmでもマイルでも）のまま計算し、換算しない
+        const INTERVAL_NAMES = ['オイル', 'オイルフィルター', 'エアフィルター', 'プラグ', 'バッテリー', 'タイヤ', 'ブレーキフルード', '冷却水'];
+        // このカテゴリの記録は、チェックがなくても交換したものとして数える（今までの記録もそのまま使える）
+        const CATEGORY_OF = { 'オイル': 'オイル交換', 'プラグ': 'プラグ交換', 'バッテリー': 'バッテリー交換', 'タイヤ': 'タイヤ交換' };
+
+        const slashDate = s => escapeHtml(String(s || '').replace(/-/g, '/'));
+
+        function localDateStr(d) {
+            return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        }
+
+        // 何か月後の日付。8/31の6か月後のように日がない月は月末にする
+        function addMonths(dateStr, n) {
+            const [y, m, d] = dateStr.split('-').map(Number);
+            const lastDay = new Date(y, m + n, 0).getDate();
+            return localDateStr(new Date(y, m - 1 + n, Math.min(d, lastDay)));
+        }
+
+        function recordReplaces(record, name) {
+            return (record.replaced || []).includes(name) || (!!CATEGORY_OF[name] && record.category === CATEGORY_OF[name]);
+        }
+
+        // 最後に交換した時の { date, mileage }。わからなければ null
+        function lastReplaced(vehicle, name, interval) {
+            const list = appData.records
+                .filter(r => r.vehicleId === vehicle.id && r.date && recordReplaces(r, name))
+                .map(r => ({ date: r.date, mileage: Number(r.mileage) || null }));
+            const baseMileage = interval && interval.baseMileage != null ? interval.baseMileage : null;
+            if (interval && interval.baseDate) list.push({ date: interval.baseDate, mileage: baseMileage });
+            else if (list.length === 0 && baseMileage != null) return { date: null, mileage: baseMileage };
+            list.sort((a, b) => b.date.localeCompare(a.date) || (b.mileage || 0) - (a.mileage || 0));
+            return list[0] || null;
+        }
+
+        // 1項目の残りを計算する。level: over=過ぎた / near=近い / ok / unknown=計算できない
+        function maintenanceStatus(vehicle, interval) {
+            const last = lastReplaced(vehicle, interval.name, interval);
+            const st = { interval, last, level: 'unknown', distLeft: null, daysLeft: null, dueDate: null, dueMileage: null, note: '' };
+            if (!last) { st.note = '最後の交換記録がありません'; return st; }
+            const now = Number(vehicle.mileage) || 0;
+            if (interval.distance) {
+                if (last.mileage == null) st.note = '最後の交換時の走行距離が未入力です';
+                else if (now < last.mileage) st.note = '現在の走行距離が交換時より小さいため、距離は計算できません';
+                else {
+                    st.dueMileage = last.mileage + interval.distance;
+                    st.distLeft = st.dueMileage - now;
+                }
+            }
+            if (interval.months) {
+                if (!last.date) st.note = '最後に交換した日が未入力です';
+                else {
+                    st.dueDate = addMonths(last.date, interval.months);
+                    st.daysLeft = daysUntil(st.dueDate);
+                }
+            }
+            const has = st.distLeft != null || st.daysLeft != null;
+            const distNear = st.distLeft != null && st.distLeft <= Math.min(interval.distance * 0.1, 1000);
+            const dayNear = st.daysLeft != null && st.daysLeft <= (interval.months <= 3 ? 14 : 30);
+            if ((st.distLeft != null && st.distLeft <= 0) || (st.daysLeft != null && st.daysLeft <= 0)) st.level = 'over';
+            else if (distNear || dayNear) st.level = 'near';
+            else if (has) st.level = 'ok';
+            return st;
+        }
+
+        function maintenanceList(vehicle) {
+            return (vehicle.intervals || []).map(i => maintenanceStatus(vehicle, i));
+        }
+
+        const distLeftText = n => n > 0 ? `あと${kmText(n)}` : n === 0 ? 'ちょうど目安' : `${kmText(-n)}超過`;
+        const daysLeftText = n => n > 0 ? `あと${n}日` : n === 0 ? '今日が目安' : `${-n}日超過`;
+        const levelClass = level => level === 'over' ? 'due-over' : level === 'near' ? 'due-near' : '';
+
+        function intervalRuleText(i) {
+            const parts = [];
+            if (i.distance) parts.push(`距離 ${kmText(i.distance)}`);
+            if (i.months) parts.push(`${i.months}か月`);
+            return parts.join(' か ') + (parts.length === 2 ? ' の早いほう' : ' ごと');
+        }
+
+        function remainText(st) {
+            const parts = [];
+            if (st.distLeft != null) parts.push(`走行距離 ${kmText(st.dueMileage)} まで（${distLeftText(st.distLeft)}）`);
+            if (st.daysLeft != null) parts.push(`${slashDate(st.dueDate)} まで（${daysLeftText(st.daysLeft)}）`);
+            return parts.join('<br>');
+        }
+
+        function maintenanceAlerts(vehicle) {
+            return maintenanceList(vehicle)
+                .filter(st => st.level === 'over' || st.level === 'near')
+                .map(st => {
+                    const name = escapeHtml(st.interval.name);
+                    return st.level === 'over'
+                        ? alertBox('danger', '🔧', `${name}の交換時期です`, remainText(st))
+                        : alertBox('warning', '🔧', `${name}の交換時期が近づいています`, remainText(st));
+                }).join('');
+        }
+
+        // 交換の目安に関する表示をまとめて更新する
+        function renderMaintenance() {
+            renderVehicles();
+            renderOverview();
+            renderReplacedChecks();
+            renderShopList();
+            const vehicle = appData.vehicles.find(v => v.id === appData.currentVehicleId);
+            document.getElementById('nextMaintenanceCard').style.display = vehicle ? '' : 'none';
+            document.getElementById('intervalCard').style.display = vehicle ? '' : 'none';
+            if (!vehicle) return;
+            const list = maintenanceList(vehicle);
+            document.getElementById('nextMaintenance').innerHTML = list.length ? list.map(st => `
+                <div class="interval-row"><div class="interval-main">
+                    <div class="interval-name ${levelClass(st.level)}">${escapeHtml(st.interval.name)}</div>
+                    <div class="interval-sub">${[remainText(st), st.note].filter(Boolean).join('<br>')}</div>
+                </div></div>`).join('')
+                : '<p class="help-text">「車両情報」の「交換の目安」で決めておくと、次の交換時期をここに表示します。</p>';
+            document.getElementById('intervalList').innerHTML = list.map((st, i) => `
+                <div class="interval-row">
+                    <div class="interval-main">
+                        <div class="interval-name">${escapeHtml(st.interval.name)}</div>
+                        <div class="interval-sub">${intervalRuleText(st.interval)}<br>${st.last
+                            ? '前回：' + [st.last.date ? slashDate(st.last.date) : '', st.last.mileage != null ? '走行距離 ' + kmText(st.last.mileage) : ''].filter(Boolean).join('・')
+                            : '前回：記録なし'}</div>
+                    </div>
+                    <div class="interval-btns">
+                        <button type="button" class="btn btn-edit" onclick="editInterval(${i})">編集</button>
+                        <button type="button" class="btn btn-danger" onclick="deleteInterval(${i})">削除</button>
+                    </div>
+                </div>`).join('');
+        }
+
+        // ----- 目安の登録・修正 -----
+        let editingInterval = null;   // 修正中の項目の名前
+        document.addEventListener('DOMContentLoaded', resetIntervalForm);
+
+        function toggleIntervalCustom() {
+            const custom = document.getElementById('intervalName').value === '__custom';
+            document.getElementById('intervalCustomGroup').style.display = custom ? '' : 'none';
+            document.getElementById('intervalCustom').required = custom;
+        }
+
+        function resetIntervalForm() {
+            editingInterval = null;
+            document.getElementById('intervalForm').reset();
+            const select = document.getElementById('intervalName');
+            select.innerHTML = '<option value="">選択してください</option>' +
+                INTERVAL_NAMES.map(n => `<option value="${n}">${n}</option>`).join('') +
+                '<option value="__custom">その他（自分で入力）</option>';
+            select.disabled = false;
+            document.getElementById('intervalFormTitle').textContent = '交換するものを追加';
+            document.getElementById('intervalSubmitBtn').textContent = '目安を保存';
+            document.getElementById('intervalCancelBtn').style.display = 'none';
+            toggleIntervalCustom();
+        }
+
+        function currentIntervals() {
+            const vehicle = appData.vehicles.find(v => v.id === appData.currentVehicleId);
+            return (vehicle && vehicle.intervals) || [];
+        }
+
+        function editInterval(index) {
+            const item = currentIntervals()[index];
+            if (!item) return;
+            resetIntervalForm();
+            editingInterval = item.name;
+            const select = document.getElementById('intervalName');
+            select.innerHTML = '<option></option>';
+            select.options[0].value = select.options[0].textContent = item.name;
+            select.disabled = true;
+            document.getElementById('intervalDistance').value = item.distance || '';
+            document.getElementById('intervalMonths').value = item.months || '';
+            document.getElementById('intervalBaseDate').value = item.baseDate || '';
+            document.getElementById('intervalBaseMileage').value = item.baseMileage != null ? item.baseMileage : '';
+            document.getElementById('intervalFormTitle').textContent = '✏️ 目安を修正中';
+            document.getElementById('intervalSubmitBtn').textContent = '修正を保存';
+            document.getElementById('intervalCancelBtn').style.display = 'inline-flex';
+            document.getElementById('intervalForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        async function saveInterval(e) {
+            e.preventDefault();
+            const val = id => document.getElementById(id).value;
+            const editing = editingInterval;
+            const vehicleId = appData.currentVehicleId;
+            const name = editing || (val('intervalName') === '__custom' ? val('intervalCustom').trim() : val('intervalName'));
+            const item = {
+                name,
+                distance: parseInt(val('intervalDistance')) || null,
+                months: parseInt(val('intervalMonths')) || null,
+                baseDate: val('intervalBaseDate') || null,
+                baseMileage: val('intervalBaseMileage') === '' ? null : parseInt(val('intervalBaseMileage'))
+            };
+            if (!name) { alert('交換するものの名前を入力してください。'); return; }
+            if (!item.distance && !item.months) { alert('距離か期間の、どちらかの目安を入力してください。'); return; }
+            const btn = document.getElementById('intervalSubmitBtn');
+            btn.disabled = true;
+            let problem = '';
+            try {
+                await updateData(d => {
+                    problem = '';
+                    const vehicle = d.vehicles.find(v => v.id === vehicleId);
+                    if (!vehicle) { problem = 'この車両は別の端末で削除されていたため、保存できませんでした。'; return false; }
+                    const list = vehicle.intervals || [];
+                    const at = list.findIndex(i => i.name === name);
+                    if (!editing && at >= 0) { problem = `「${name}」の目安はすでにあります。一覧の「編集」から直してください。`; return false; }
+                    if (at >= 0) list[at] = item; else list.push(item);
+                    vehicle.intervals = list;
+                });
+            } catch (err) {
+                console.error(err);
+                problem = '保存に失敗しました。通信状況を確認してもう一度お試しください。';
+            }
+            btn.disabled = false;
+            if (problem) { alert(problem); return; }
+            resetIntervalForm();
+            updateDashboard();
+            showToast(`「${name}」の交換の目安を保存しました`);
+        }
+
+        async function deleteInterval(index) {
+            const item = currentIntervals()[index];
+            const vehicleId = appData.currentVehicleId;
+            if (!item || !confirm(`「${item.name}」の交換の目安を削除しますか？\n（整備記録は消えません）`)) return;
+            try {
+                await updateData(d => {
+                    const vehicle = d.vehicles.find(v => v.id === vehicleId);
+                    if (!vehicle) return false;
+                    vehicle.intervals = (vehicle.intervals || []).filter(i => i.name !== item.name);
+                });
+            } catch (err) {
+                console.error(err);
+                alert('削除に失敗しました。通信状況を確認してもう一度お試しください。');
+                return;
+            }
+            if (editingInterval === item.name) resetIntervalForm();
+            updateDashboard();
+        }
+
+        // ----- 記録の「今回交換したもの」 -----
+        let formReplaced = new Set();   // チェックを付けたもの
+
+        // 目安を決めたもの＋修正中の記録に付いているもの
+        function replacedChoices() {
+            const record = editingRecordId ? appData.records.find(r => r.id === editingRecordId) : null;
+            return [...new Set([...currentIntervals().map(i => i.name), ...((record && record.replaced) || [])])];
+        }
+
+        function renderReplacedChecks() {
+            const category = document.getElementById('recordCategory').value;
+            const names = replacedChoices();
+            document.getElementById('replacedGroup').style.display = names.length ? '' : 'none';
+            const box = document.getElementById('replacedChecks');
+            box.innerHTML = '';
+            names.forEach(name => {
+                // カテゴリで決まるもの（オイル交換→オイル）は自動でチェックが付く
+                const byCategory = !!CATEGORY_OF[name] && CATEGORY_OF[name] === category;
+                const label = document.createElement('label');
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                input.checked = byCategory || formReplaced.has(name);
+                input.disabled = byCategory;
+                input.onchange = () => { if (input.checked) formReplaced.add(name); else formReplaced.delete(name); };
+                label.append(input, document.createTextNode(name));
+                box.append(label);
+            });
+        }
+
+        // 前に入力した交換店を候補に出す
+        function renderShopList() {
+            const shops = [...new Set(appData.records.map(r => r.shop).filter(Boolean))];
+            document.getElementById('shopList').innerHTML = shops.map(x => `<option value="${escapeHtml(x)}"></option>`).join('');
+        }
+
+        function recordDetailsHtml(r) {
+            const rows = [['品番', r.partNumber], ['量', r.quantity], ['交換店', r.shop], ['交換したもの', (r.replaced || []).join('、')]]
+                .filter(([, v]) => v);
+            return rows.length ? `<div class="record-details">${rows.map(([k, v]) => `<div><span>${k}</span>${escapeHtml(v)}</div>`).join('')}</div>` : '';
+        }
+
+        // ===== 全車両の一覧 =====
+        function overviewInspection(v) {
+            if (!v.inspectionDate) return '<small>未登録</small>';
+            const d = daysUntil(v.inspectionDate);
+            const cls = d <= 30 ? 'due-over' : d <= 60 ? 'due-near' : '';
+            const text = d > 0 ? `あと${d}日` : d === 0 ? '今日まで' : `${-d}日超過`;
+            return `${slashDate(v.inspectionDate)}<small class="${cls}">${text}</small>`;
+        }
+
+        function overviewOil(v) {
+            const interval = (v.intervals || []).find(i => i.name === 'オイル');
+            if (!interval) {
+                const last = lastReplaced(v, 'オイル', null);
+                return `<small>目安は未設定</small>${last ? `<small>前回 ${slashDate(last.date)}</small>` : ''}`;
+            }
+            const st = maintenanceStatus(v, interval);
+            if (st.level === 'unknown') return `<small>${st.note}</small>`;
+            const lines = [];
+            if (st.distLeft != null) lines.push(`距離 ${distLeftText(st.distLeft)}`);
+            if (st.daysLeft != null) lines.push(`${slashDate(st.dueDate)}<small class="${levelClass(st.level)}">${daysLeftText(st.daysLeft)}</small>`);
+            return `<div class="${levelClass(st.level)}">${lines.join('<br>')}</div>`;
+        }
+
+        function renderOverview() {
+            const body = document.getElementById('overviewBody');
+            if (appData.vehicles.length === 0) {
+                body.innerHTML = '<div class="empty-state"><p>車両がありません</p></div>';
+                return;
+            }
+            body.innerHTML = `<table class="overview-table">
+                <thead><tr><th>車両</th><th>車検日</th><th>次のオイル交換</th><th class="num">走行距離</th></tr></thead>
+                <tbody>${appData.vehicles.map(v => `<tr onclick="openVehicle(${v.id})">
+                    <td><button type="button" class="overview-name">${escapeHtml(v.name)}</button></td>
+                    <td>${overviewInspection(v)}</td>
+                    <td>${overviewOil(v)}</td>
+                    <td class="num">${kmText(v.mileage)}</td>
+                </tr>`).join('')}</tbody></table>`;
+        }
+
+        function openVehicle(id) {
+            selectVehicle(id);
+            switchTab('dashboard');
+            document.querySelector('.tab-btn').classList.add('active');
         }
 
         async function markTaxPaid(vehicleId) {
@@ -1199,6 +1645,7 @@
                             </div>
                         </div>
                         <div class="record-content">${escapeHtml(r.notes)}</div>
+                        ${recordDetailsHtml(r)}
                         <small style="color: var(--text-muted);">走行距離: ${r.mileage} km</small>
                         ${(r.photoIds && r.photoIds.length) ? `<div><button class="btn btn-photos" onclick="openPhotoModal(${r.id})">📷 写真を見る（${r.photoIds.length}枚）</button></div>` : ''}
                     </div>
@@ -1430,6 +1877,12 @@
             const category = document.getElementById('recordCategory').value;
             const mileage = parseInt(document.getElementById('recordMileage').value) || 0;
             const notes = document.getElementById('recordNotes').value;
+            const extra = {
+                partNumber: document.getElementById('recordPartNumber').value.trim(),
+                quantity: document.getElementById('recordQuantity').value.trim(),
+                shop: document.getElementById('recordShop').value.trim(),
+                replaced: replacedChoices().filter(name => formReplaced.has(name))
+            };
 
             const editingId = editingRecordId;
             const editingRecord = editingId ? appData.records.find(r => r.id === editingId) : null;
@@ -1471,11 +1924,11 @@
                         // 修正モード：最新データの中の同じ記録を書き換える
                         const record = d.records.find(r => r.id === editingId);
                         if (!record) { missing = true; return false; }
-                        Object.assign(record, { date, cost, category, mileage, notes, photoIds });
+                        Object.assign(record, { date, cost, category, mileage, notes, photoIds, ...extra });
                         if (vehicle) mileageResult = applyMileageFix(vehicle, d.records, editingId, fixAnswer);
                     } else {
                         // 新規追加
-                        d.records.push({ id: recordId, vehicleId, date, category, cost, mileage, notes, photoIds });
+                        d.records.push({ id: recordId, vehicleId, date, category, cost, mileage, notes, photoIds, ...extra });
                     }
                     if (vehicle) mileageResult = raiseMileage(vehicle, { id: recordId, mileage }) || mileageResult;
                 });
@@ -1506,6 +1959,11 @@
             document.getElementById('recordCategory').value = r.category;
             document.getElementById('recordMileage').value = r.mileage || '';
             document.getElementById('recordNotes').value = r.notes || '';
+            document.getElementById('recordPartNumber').value = r.partNumber || '';
+            document.getElementById('recordQuantity').value = r.quantity || '';
+            document.getElementById('recordShop').value = r.shop || '';
+            formReplaced = new Set(r.replaced || []);
+            renderReplacedChecks();
             loadPhotosForEdit(r.photoIds || []);
             document.getElementById('recordFormTitle').textContent = '✏️ 整備記録を修正中';
             document.getElementById('recordSubmitBtn').textContent = '修正を保存';
@@ -1517,7 +1975,9 @@
         function cancelEdit() {
             editingRecordId = null;
             document.getElementById('recordForm').reset();
-            document.getElementById('recordDate').value = new Date().toISOString().split('T')[0];
+            document.getElementById('recordDate').value = localDateStr(new Date());
+            formReplaced = new Set();
+            renderReplacedChecks();
             document.getElementById('recordFormTitle').textContent = '整備記録を追加';
             document.getElementById('recordSubmitBtn').textContent = '記録を保存';
             document.getElementById('cancelEditBtn').style.display = 'none';
@@ -1864,12 +2324,13 @@
         }
 
         function downloadCsv() {
-            const header = ['車両名', '整備日', 'カテゴリ', '費用', '走行距離(km)', 'メモ', '写真枚数'];
+            const header = ['車両名', '整備日', 'カテゴリ', '費用', '走行距離(km)', 'メモ', '写真枚数', '品番', '量', '交換店', '交換したもの'];
             const rows = [...appData.records]
                 .sort((a, b) => (a.vehicleId - b.vehicleId) || a.date.localeCompare(b.date))
                 .map(r => {
                     const v = appData.vehicles.find(x => x.id === r.vehicleId);
-                    return [v ? v.name : '', r.date, r.category, r.cost, r.mileage, r.notes, (r.photoIds || []).length];
+                    return [v ? v.name : '', r.date, r.category, r.cost, r.mileage, r.notes, (r.photoIds || []).length,
+                        r.partNumber, r.quantity, r.shop, (r.replaced || []).join('、')];
                 });
             const csv = [header, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n');
             const blob = new Blob(['﻿' + csv], { type: 'text/csv' });
